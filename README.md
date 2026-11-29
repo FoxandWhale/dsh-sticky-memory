@@ -1,4 +1,4 @@
-﻿# dsh-sticky-memory
+# dsh-sticky-memory
 
 跨会话记忆册：DSH 的一个插件，把你说过的事按深浅记下来，每天用代码写一篇回忆录，还给我一份可以随时改的人设。
 
@@ -19,19 +19,13 @@
 
 ## 安装
 
-**插件市场**：在 DSH 的「插件」页搜索 `dsh-sticky-memory`，或从 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 的条目进入。
-
-**命令行**：
-
-```sh
-dsh plugin --profile <你的 profile> add dsh-sticky-memory
-```
-
-**从源码**：
+**从 GitHub 安装**（目前唯一方式）：
 
 ```sh
 dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 ```
+
+**插件市场**：已投稿到 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)，收录后在 DSH 的「插件 / 发现」页可以直接搜到。收录前请用上面那条 GitHub 命令。
 
 装完重启 DSH，左侧栏会出现「记忆册」入口。
 
