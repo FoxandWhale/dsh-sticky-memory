@@ -63,6 +63,17 @@ dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 | `memory_recall` | 按关键词或深浅读回记忆；用户说「你忘了吗」时先调它 |
 | `memory_persona` | 读 / 改人设（改完立刻生效） |
 
+## 备份与迁移
+
+面板的数据全在本机，插件提供两个只限本机访问的接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/memory-book/export` | 导出 `{ memories, sessions, persona }` 一份 JSON |
+| `PUT` | `/memory-book/import` | 覆盖写入同一结构（`x-memory-book: 1` 头） |
+
+换机、备份、或者录屏前临时换一套演示数据，都靠这一对接口。导入只覆盖你给的字段，人设可以单独留空不动。
+
 ## 兼容性
 
 - 需要 DSH `>= 0.2.1-rc.5`（`engines.dsh`）

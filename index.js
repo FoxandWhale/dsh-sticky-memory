@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url'
 /** Loopback-only JSON endpoints the Client half talks to. */
 const ROUTE_STATE = '/memory-book/state'
 const ROUTE_PERSONA = '/memory-book/persona'
+const ROUTE_EXPORT = '/memory-book/export'
+const ROUTE_IMPORT = '/memory-book/import'
 /** Decorative artwork bundled with the plugin, served to the panel. */
 const ROUTE_ASSET = '/memory-book/asset'
 const ASSET_TYPES = { '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }
@@ -652,6 +654,46 @@ function createStore(options) {
     }
   }
 
+  /** Snapshot every stored document, for backup or for swapping in a demo set. */
+  async function exportData() {
+    await ready
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      memories,
+      sessions,
+      persona: persona().text,
+    }
+  }
+
+  /**
+   * Replace any of the stored documents. Used to restore a backup, or to put a
+   * throwaway demo set in place before recording a screencast.
+   */
+  async function importData(input) {
+    await ready
+    if (input === null || typeof input !== 'object') throw new Error('导入内容必须是一个 JSON 对象')
+    const hasMemories = Array.isArray(input.memories)
+    const hasSessions = Array.isArray(input.sessions)
+    const hasPersona = typeof input.persona === 'string' && input.persona.trim() !== ''
+    if (!hasMemories && !hasSessions && !hasPersona) throw new Error('导入内容里没有可写入的字段（memories / sessions / persona）')
+    const now = Date.now()
+    if (hasMemories) {
+      memories = input.memories
+        .map((entry) => normalizeMemory(entry, now))
+        .filter((entry) => entry !== undefined)
+        .slice(-MAX_MEMORIES)
+      recompute(now)
+      await writeJson(files.memories, { version: 1, updatedAt: now, entries: memories })
+    }
+    if (hasSessions) {
+      sessions = input.sessions.map(sanitizeRecord).slice(-MAX_SESSIONS)
+      await writeJson(files.sessions, { version: 1, updatedAt: now, sessions })
+    }
+    if (hasPersona) await writePersona(input.persona)
+    return { memories: memories.length, sessions: sessions.length, persona: persona().text.length }
+  }
+
   return {
     ready,
     files,
@@ -660,6 +702,8 @@ function createStore(options) {
     remember,
     recordSession,
     writePersona,
+    exportData,
+    importData,
     composeMemoir,
     promptDigest,
     persona,
@@ -770,7 +814,56 @@ function createHandlers(store, assetDirectory) {
     }
   }
 
-  return { stateHandler, personaHandler, assetHandler }
+  const exportHandler = async (req, res) => {
+    if (!isLoopback(req.socket.remoteAddress)) {
+      sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      return
+    }
+    try {
+      sendJson(res, 200, await store.exportData())
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const importHandler = async (req, res) => {
+    if (!isLoopback(req.socket.remoteAddress)) {
+      sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    if (req.method !== 'PUT' && req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      return
+    }
+    if (req.headers['x-memory-book'] !== '1') {
+      sendJson(res, 400, { ok: false, error: 'missing x-memory-book header' })
+      return
+    }
+    if (!String(req.headers['content-type'] ?? '').includes('application/json')) {
+      sendJson(res, 415, { ok: false, error: 'application/json expected' })
+      return
+    }
+    try {
+      const body = await readBody(req)
+      let parsed
+      try {
+        parsed = JSON.parse(body)
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'invalid JSON body' })
+        return
+      }
+      const result = await store.importData(parsed)
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  return { stateHandler, personaHandler, assetHandler, exportHandler, importHandler }
 }
 
 /** Read `{ file, ... }` config without a schema. */
@@ -798,6 +891,8 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_STATE, handler: handlers.stateHandler }), 'memory-book: state route')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_PERSONA, handler: handlers.personaHandler }), 'memory-book: persona route')
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ROUTE_ASSET, handler: handlers.assetHandler }), 'memory-book: asset route')
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_EXPORT, handler: handlers.exportHandler }), 'memory-book: export route')
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_IMPORT, handler: handlers.importHandler }), 'memory-book: import route')
 
   ctx.effect(
     () =>
