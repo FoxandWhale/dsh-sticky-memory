@@ -1,0 +1,58 @@
+﻿{
+  "name": "dsh-sticky-memory",
+  "version": "1.0.0",
+  "description": "跨会话记忆册：按深浅分类记住你说过的事，每天用代码写一篇回忆录，人设可编辑并注入每一轮对话。",
+  "type": "module",
+  "license": "MIT",
+  "author": "狐狸和鲸鱼",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FoxandWhale/dsh-sticky-memory.git"
+  },
+  "homepage": "https://github.com/FoxandWhale/dsh-sticky-memory#readme",
+  "bugs": {
+    "url": "https://github.com/FoxandWhale/dsh-sticky-memory/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "memory",
+    "persona",
+    "journal",
+    "sticky-notes"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "assets/*.webp",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}
