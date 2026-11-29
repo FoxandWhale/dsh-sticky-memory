@@ -634,7 +634,7 @@ function createStore(options) {
       memoir: { date: today, ...memoir },
       memoirs: memoirDays(30),
       activity: series,
-      persona: { text: persona().text, updatedAt: persona().updatedAt, path: files.persona },
+      persona: { text: persona().text, updatedAt: persona().updatedAt, path: files.persona, displayPath: shortenHome(files.persona) },
       directory,
     }
   }
@@ -714,6 +714,22 @@ function createStore(options) {
 /** Cap a prompt fragment on a character boundary. */
 function clipPrompt(text, limit) {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+
+/**
+ * Replace the home directory with `~` so a shared screenshot or screencast never
+ * shows the user's account name.
+ * @param path - absolute path under the home directory.
+ * @returns the shortened path, or the input when it is not under home.
+ */
+function shortenHome(path) {
+  const home = homedir()
+  if (typeof path !== 'string' || home === '') return path
+  if (path.toLowerCase().startsWith(home.toLowerCase())) {
+    const rest = path.slice(home.length).replace(/^[\\/]+/, '')
+    return rest === '' ? '~' : `~\\${rest}`
+  }
+  return path
 }
 
 /** Build the two loopback routes over one store. */

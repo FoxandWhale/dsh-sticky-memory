@@ -643,7 +643,11 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'mb-personaView' }, memoirBlocks(personaText)),
             savedAt === 0 ? null : h('p', { className: 'mb-personaHint' }, t('persona.saved')),
             h('p', { className: 'mb-personaHint' }, t('persona.hint')),
-            h('p', { className: 'mb-personaHint' }, fill(t('persona.path'), { path: state.persona?.path ?? '' })),
+            h(
+              'p',
+              { className: 'mb-personaHint' },
+              fill(t('persona.path'), { path: state.persona?.displayPath ?? state.persona?.path ?? '' }),
+            ),
           ),
         ]
       }
