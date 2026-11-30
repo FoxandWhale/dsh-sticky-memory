@@ -346,8 +346,8 @@ window.__ModuleLoader__.load({
 .mb-sticky .mb-hr{border-top-color:color-mix(in srgb,currentColor 22%,transparent);margin:10px 0 8px}
 .mb-heartWrap{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:12px}
 .mb-heartCaption{font-size:10px;line-height:14px;letter-spacing:.4px;opacity:.62}
-.mb-heart{position:relative;width:190px;height:172px;display:flex;align-items:center;justify-content:center;background:linear-gradient(158deg,#ffe2ea 0%,#ffc3d3 48%,#ff9bb3 100%);color:#7d2338;filter:drop-shadow(0 8px 12px rgba(190,50,90,.16));clip-path:path("M95 168 C 44 130 7 101 7 63 C 7 33 31 12 59 12 C 76 12 89 23 95 36 C 101 23 114 12 131 12 C 159 12 183 33 183 63 C 183 101 146 130 95 168 Z")}
-.mb-heartText{position:absolute;top:54px;left:28px;right:28px;bottom:32px;margin:0;overflow:auto;font-size:10.5px;line-height:1.55;text-align:center}
+.mb-heart{position:relative;width:224px;height:200px;display:flex;align-items:center;justify-content:center;background:linear-gradient(158deg,#ffe2ea 0%,#ffc3d3 48%,#ff9bb3 100%);color:#7d2338;filter:drop-shadow(0 8px 12px rgba(190,50,90,.16));clip-path:path("M112 196 C 52 152 8 118 8 74 C 8 38 37 14 69 14 C 90 14 105 27 112 43 C 119 27 134 14 155 14 C 187 14 216 38 216 74 C 216 118 172 152 112 196 Z")}
+.mb-heartText{position:absolute;top:44px;left:30px;right:30px;bottom:76px;margin:0;overflow:auto;font-size:9.5px;line-height:1.5;text-align:center;overflow-wrap:anywhere;scrollbar-width:thin}
 .mb-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:16px}
 .mb-pagerText{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .mb-personaView{margin:0;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 90%,transparent);font-family:inherit;font-size:13px;line-height:21px;overflow-wrap:anywhere;max-height:360px;overflow:auto}
