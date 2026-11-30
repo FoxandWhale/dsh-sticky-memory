@@ -35,6 +35,21 @@ const MAX_PERSONA_BYTES = 64 * 1024
 const MAX_MEMORY_TEXT = 1200
 const MAX_MEMORIES = 600
 const MAX_SESSIONS = 2000
+const MAX_HEARTS = 400
+
+/** Keep a stored heart note in a shape the panel can trust. */
+function normalizeHeart(note, fallbackDate) {
+  if (note === null || typeof note !== 'object') return undefined
+  const text = typeof note.text === 'string' ? note.text.trim() : ''
+  if (text === '') return undefined
+  const rawDate = typeof note.date === 'string' ? note.date : ''
+  return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate,
+    text: clip(text, 400),
+    feeling: typeof note.feeling === 'string' ? clip(note.feeling.trim(), 60) : '',
+    createdAt: Number.isFinite(note.createdAt) ? note.createdAt : Date.now(),
+  }
+}
 
 /** Default persona, written once when `persona.md` does not exist yet. */
 const DEFAULT_PERSONA = `# 人设：把日子记下来的人
@@ -246,10 +261,12 @@ function createStore(options) {
     memories: join(directory, 'memories.json'),
     sessions: join(directory, 'sessions.json'),
     persona: join(directory, 'persona.md'),
+    hearts: join(directory, 'heart-notes.json'),
   }
 
   let memories = []
   let sessions = []
+  let hearts = []
   let warnings = []
   let queue = Promise.resolve()
   let personaState = { text: '', mtimeMs: -1, updatedAt: 0 }
@@ -280,6 +297,14 @@ function createStore(options) {
       void writeJson(files.sessions, { version: 1, updatedAt: Date.now(), sessions: kept })
     }
     sessions = kept.slice(-MAX_SESSIONS)
+
+    const heartDoc = await readJson(files.hearts, { version: 1, notes: [] })
+    if (heartDoc.warning !== undefined) warnings.push(heartDoc.warning)
+    const heartNotes = Array.isArray(heartDoc.value?.notes) ? heartDoc.value.notes : []
+    hearts = heartNotes
+      .map((note) => normalizeHeart(note, dayKey(Date.now())))
+      .filter((note) => note !== undefined)
+      .slice(-MAX_HEARTS)
 
     try {
       const info = await stat(files.persona)
@@ -526,6 +551,25 @@ function createStore(options) {
     return { text: lines.join('\n').trim(), updatedAt: Date.now() }
   }
 
+  /** Write today's heart note: my own words, at most one per day. */
+  async function writeHeart(text, feeling = '') {
+    const phrase = String(text ?? '').trim()
+    if (phrase === '') throw new Error('爱心便签不能是空的')
+    const date = dayKey(Date.now())
+    const note = {
+      date,
+      text: clip(phrase, 400),
+      feeling: clip(String(feeling ?? '').trim(), 60),
+      createdAt: Date.now(),
+    }
+    hearts = hearts.filter((item) => item.date !== date)
+    hearts.push(note)
+    hearts.sort((left, right) => left.date.localeCompare(right.date))
+    hearts = hearts.slice(-MAX_HEARTS)
+    await writeJson(files.hearts, { version: 1, updatedAt: note.createdAt, notes: hearts })
+    return note
+  }
+
   /** One note per day that has anything to remember, newest first. */
   function memoirDays(limit) {
     const dates = new Set([dayKey(Date.now())])
@@ -546,7 +590,7 @@ function createStore(options) {
         const composed = composeMemoir(date)
         const daySessions = sessions.filter((session) => dayKey(session.endedAt ?? session.startedAt) === date)
         const mentions = memories.reduce((sum, memory) => sum + (memory.counts?.[date] ?? 0), 0)
-        return { date, text: composed.text, sessions: daySessions.length, notes: mentions }
+        return { date, text: composed.text, sessions: daySessions.length, notes: mentions, heart: hearts.find((note) => note.date === date) ?? null }
       })
   }
 
@@ -588,6 +632,8 @@ function createStore(options) {
     }
     const memoir = composeMemoir(dayKey(now))
     if (memoir.text !== '') parts.push(`### 今天（${dayKey(now)}）的回忆录\n\n${clipPrompt(memoir.text, 900)}`)
+    const todayHeart = hearts.find((note) => note.date === dayKey(now))
+    if (todayHeart !== undefined) parts.push(`### 今天我写下的心里话\n\n${clip(todayHeart.text, 240)}`)
     if (parts.length === 0) return ''
     return `## 记忆册\n\n${parts.join('\n\n')}`
   }
@@ -662,6 +708,7 @@ function createStore(options) {
       exportedAt: Date.now(),
       memories,
       sessions,
+      hearts,
       persona: persona().text,
     }
   }
@@ -675,8 +722,9 @@ function createStore(options) {
     if (input === null || typeof input !== 'object') throw new Error('导入内容必须是一个 JSON 对象')
     const hasMemories = Array.isArray(input.memories)
     const hasSessions = Array.isArray(input.sessions)
+    const hasHearts = Array.isArray(input.hearts)
     const hasPersona = typeof input.persona === 'string' && input.persona.trim() !== ''
-    if (!hasMemories && !hasSessions && !hasPersona) throw new Error('导入内容里没有可写入的字段（memories / sessions / persona）')
+    if (!hasMemories && !hasSessions && !hasHearts && !hasPersona) throw new Error('导入内容里没有可写入的字段（memories / sessions / hearts / persona）')
     const now = Date.now()
     if (hasMemories) {
       memories = input.memories
@@ -690,8 +738,16 @@ function createStore(options) {
       sessions = input.sessions.map(sanitizeRecord).slice(-MAX_SESSIONS)
       await writeJson(files.sessions, { version: 1, updatedAt: now, sessions })
     }
+    if (hasHearts) {
+      hearts = input.hearts
+        .map((note) => normalizeHeart(note, dayKey(now)))
+        .filter((note) => note !== undefined)
+        .sort((left, right) => left.date.localeCompare(right.date))
+        .slice(-MAX_HEARTS)
+      await writeJson(files.hearts, { version: 1, updatedAt: now, notes: hearts })
+    }
     if (hasPersona) await writePersona(input.persona)
-    return { memories: memories.length, sessions: sessions.length, persona: persona().text.length }
+    return { memories: memories.length, sessions: sessions.length, hearts: hearts.length, persona: persona().text.length }
   }
 
   return {
@@ -702,6 +758,7 @@ function createStore(options) {
     remember,
     recordSession,
     writePersona,
+    writeHeart,
     exportData,
     importData,
     composeMemoir,
@@ -1041,5 +1098,37 @@ export function apply(ctx, config) {
         },
       }),
     'memory-book: memory_persona',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'memory_heart',
+        description:
+          '在今天的回忆录里贴一张爱心便签，写我自己的心情、以及我对用户的想法。一天一张，再写会覆盖当天的。用户问「今天你怎么样」「你怎么想的」，或者我想主动留一句心里话时用它。',
+        parameters: {
+          text: { type: 'string', required: true, description: '便签正文，第一人称，两三句话，不要空泛的客套。' },
+          feeling: { type: 'string', required: false, description: '一个词或短语概括今天的心情，可以省略。' },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              date: { type: 'string' },
+              text: { type: 'string' },
+              summary: { type: 'string' },
+            },
+            required: ['date', 'text', 'summary'],
+          },
+          render: (_args, value) => [{ type: 'text', text: String(value.summary) }],
+        },
+        async execute(args) {
+          await store.ready
+          const note = await store.writeHeart(args.text, args.feeling)
+          return { date: note.date, text: note.text, summary: `已把今天的爱心便签贴上去（${note.date}）。` }
+        },
+      }),
+    'memory-book: memory_heart',
   )
 }

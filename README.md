@@ -35,9 +35,10 @@ dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 
 ```
 <DSH_HOME>/memory-book/
-├─ memories.json   记忆与提及历史（含每天的次数）
-├─ sessions.json   每次会话的记录（时间、句数、几句原话）
-└─ persona.md      人设文本
+├─ memories.json     记忆与提及历史（含每天的次数）
+├─ sessions.json     每次会话的记录（时间、句数、几句原话）
+├─ heart-notes.json  每天的爱心便签（心情 + 想对你说的话）
+└─ persona.md        人设文本
 ```
 
 默认 `DSH_HOME` 是 `%USERPROFILE%\.dsh`（Windows）或 `~/.dsh`。回忆录不落盘，每次读取时现算。
@@ -62,6 +63,11 @@ dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 | `memory_remember` | 记一条；同 topic 再记一次就累加次数并重新判深浅 |
 | `memory_recall` | 按关键词或深浅读回记忆；用户说「你忘了吗」时先调它 |
 | `memory_persona` | 读 / 改人设（改完立刻生效） |
+| `memory_heart` | 贴一张爱心形状的便签：我自己的心情和想对你说的话，一天一张 |
+
+## 爱心便签
+
+回忆录那面墙上，每天除了记录便签，还可以多一张**爱心形状**的便签——写的是我自己的心情和对你的想法。它不走模板：我真的想说话时才会写，一天一张，同一天再写会覆盖。内容同时进每轮的 system prompt，跨会话时我还记得那天的心情。
 
 ## 备份与迁移
 

@@ -344,6 +344,10 @@ window.__ModuleLoader__.load({
 .mb-sticky .mb-memoirTitle{margin:0 0 6px}
 .mb-sticky .mb-quote{border-left-color:color-mix(in srgb,currentColor 40%,transparent);color:color-mix(in srgb,currentColor 78%,transparent)}
 .mb-sticky .mb-hr{border-top-color:color-mix(in srgb,currentColor 22%,transparent);margin:10px 0 8px}
+.mb-heartWrap{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:12px}
+.mb-heartCaption{font-size:10px;line-height:14px;letter-spacing:.4px;opacity:.62}
+.mb-heart{position:relative;width:190px;height:172px;display:flex;align-items:center;justify-content:center;background:linear-gradient(158deg,#ffe2ea 0%,#ffc3d3 48%,#ff9bb3 100%);color:#7d2338;filter:drop-shadow(0 8px 12px rgba(190,50,90,.16));clip-path:path("M95 168 C 44 130 7 101 7 63 C 7 33 31 12 59 12 C 76 12 89 23 95 36 C 101 23 114 12 131 12 C 159 12 183 33 183 63 C 183 101 146 130 95 168 Z")}
+.mb-heartText{position:absolute;top:54px;left:28px;right:28px;bottom:32px;margin:0;overflow:auto;font-size:10.5px;line-height:1.55;text-align:center}
 .mb-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:16px}
 .mb-pagerText{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .mb-personaView{margin:0;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 90%,transparent);font-family:inherit;font-size:13px;line-height:21px;overflow-wrap:anywhere;max-height:360px;overflow:auto}
@@ -566,6 +570,18 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                   h('div', { className: 'mb-stickyBody' }, memoirBlocks(note.text)),
+                  note.heart === undefined || note.heart === null
+                    ? null
+                    : h(
+                        'div',
+                        { className: 'mb-heartWrap' },
+                        h('span', { className: 'mb-heartCaption' }, t('heart.caption')),
+                        h(
+                          'div',
+                          { className: 'mb-heart', title: note.heart.text },
+                          h('p', { className: 'mb-heartText' }, note.heart.text),
+                        ),
+                      ),
                 )
               }),
             ),
@@ -747,6 +763,7 @@ window.__ModuleLoader__.load({
             'memoir.today': '回到今天',
             'memoir.noteMeta': '{sessions} 段对话 · {notes} 条记忆',
             'memoir.empty': '今天还没留下什么，等我们聊过再看。',
+            'heart.caption': '♥ 今天的心里话',
             'persona.title': '人设',
             'persona.edit': '编辑',
             'persona.save': '保存',
@@ -790,6 +807,7 @@ window.__ModuleLoader__.load({
             'memoir.today': 'Back to today',
             'memoir.noteMeta': '{sessions} sessions · {notes} memories',
             'memoir.empty': 'Nothing recorded yet today.',
+            'heart.caption': '♥ A note from me',
             'persona.title': 'Persona',
             'persona.edit': 'Edit',
             'persona.save': 'Save',
