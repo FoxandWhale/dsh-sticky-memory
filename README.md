@@ -35,10 +35,11 @@ dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 
 ```
 <DSH_HOME>/memory-book/
-├─ memories.json     记忆与提及历史（含每天的次数）
-├─ sessions.json     每次会话的记录（时间、句数、几句原话）
-├─ heart-notes.json  每天的爱心便签（心情 + 想对你说的话）
-└─ persona.md        人设文本
+├─ memories.json       记忆与提及历史（含每天的次数）
+├─ sessions.json       每次会话的记录（时间、句数、几句原话）
+├─ session-draft.json  正在进行的会话的草稿（见「防丢」）
+├─ heart-notes.json    每天的爱心便签（心情 + 想对你说的话）
+└─ persona.md          人设文本
 ```
 
 默认 `DSH_HOME` 是 `%USERPROFILE%\.dsh`（Windows）或 `~/.dsh`。回忆录不落盘，每次读取时现算。
@@ -64,6 +65,41 @@ dsh plugin --profile <你的 profile> add github:FoxandWhale/dsh-sticky-memory
 | `memory_recall` | 按关键词或深浅读回记忆；用户说「你忘了吗」时先调它 |
 | `memory_persona` | 读 / 改人设（改完立刻生效） |
 | `memory_heart` | 贴一张爱心形状的便签：我自己的心情和想对你说的话，一天一张 |
+
+## 回忆录是怎么写的
+
+回忆录**全部由代码从当天数据拼出来**，没有一句话是模型代笔的。素材只有四个来源：
+
+| 来源 | 说明 |
+|---|---|
+| 今天的会话记录 | 会话结束时写一条：几段对话、你说了几句、会话标题 |
+| 今天记下的记忆 | 当天被 `memory_remember` 记过、或当天又提起的条目 |
+| 深浅变化 | 今天升级成深度、或退回浅度的记忆 |
+| 「印象最深的一句」 | 从当天会话的引用里挑一句 |
+
+**「印象最深的一句」怎么挑**：优先取长度 **12–120 字**的句子，并且取当天**最后出现**的那条；没有合格的就退而取 120–300 字的。超长粘贴和系统消息不算。
+
+## 防丢
+
+正常退出时，会话记录在 `agent/disposed` 那一刻写入 `sessions.json`。但强杀进程、崩溃、断电会来不及写，所以插件还有一层兜底：
+
+- 每个会话一被看到，就立刻写一份 `session-draft.json`，之后**每 2 分钟**刷新
+- 下次启动时，草稿里凡是 `sessions.json` 没有的记录，自动补进去，然后删除草稿
+
+代价最多是最后两分钟的对话没进草稿。
+
+## 会话记录里不会出现的东西
+
+DSH 把运行时上下文、技能正文、子 Agent 消息、后台任务通知都塞在同一路消息流里，这些都不是你说的话。插件会整条剔除：
+
+- `<skill_content>`、`<available_skills>`、`<system-reminder>` 整块
+- `Time sampled while preparing…`、`Browser time zone for this request…` 这类运行时元数据
+- `Agent xxx sent a message:` 这类转述
+- 上下文压缩摘要（`This is an automatically generated checkpoint…`）
+- 后台任务完成通知（`background job …`）
+- 超过 600 字的整段粘贴（不进引用，仍计入句数）
+
+清洗完如果一条记录里一个字的真话都不剩，整条丢弃。
 
 ## 爱心便签
 
