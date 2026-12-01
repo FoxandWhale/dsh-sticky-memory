@@ -259,6 +259,8 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .mb-page{position:relative;box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.6;background:radial-gradient(120% 80% at 12% -12%,color-mix(in srgb,var(--dsw-alias-brand-primary) 14%,transparent),transparent 62%),radial-gradient(90% 70% at 94% -8%,color-mix(in srgb,#ffb877 16%,transparent),transparent 58%),var(--dsw-alias-bg-base)}
+.mb-page:before{content:"";position:absolute;inset:0;background-image:url(/memory-book/asset/wash.webp);background-size:cover;background-position:center top;background-repeat:no-repeat;opacity:.5;pointer-events:none;-webkit-mask-image:linear-gradient(180deg,#000 0%,#000 52%,transparent 96%);mask-image:linear-gradient(180deg,#000 0%,#000 52%,transparent 96%)}
+.mb-page>*{position:relative;z-index:1}
 .mb-page *{box-sizing:border-box}
 .mb-header{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 16px;width:calc(100% - clamp(32px,7vw,88px));max-width:1180px;margin:16px auto 0;padding:14px 18px;border:.5px solid var(--dsw-alias-border-l1);border-radius:16px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 84%,transparent);box-shadow:0 18px 40px -34px rgba(0,0,0,.6)}
 [data-platform='darwin'] .mb-header{margin-top:calc(16px + var(--dsh-frame-top-clearance,0px))}
