@@ -14,7 +14,7 @@
  * through four tools, so nothing here depends on the page origin (the desktop
  * host binds an OS-assigned port on every launch).
  */
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
@@ -36,6 +36,9 @@ const MAX_MEMORY_TEXT = 1200
 const MAX_MEMORIES = 600
 const MAX_SESSIONS = 2000
 const MAX_HEARTS = 400
+
+/** How often a live session's progress is flushed to the draft file. */
+const DRAFT_INTERVAL_MS = 120000
 
 /** Keep a stored heart note in a shape the panel can trust. */
 function normalizeHeart(note, fallbackDate) {
@@ -207,14 +210,26 @@ function messageText(event) {
   return typeof data.text === 'string' ? data.text : ''
 }
 
+/** Instruction-shaped phrases that only appear in injected task text, not in chat. */
+const INSTRUCTION_HINTS = ['扮演住户', '住户编号是', '必须显式带上', '你的每一个小屋工具调用', '工具可以控制自己的身体']
+
+/** Whether a string reads like injected instructions instead of a person talking. */
+function looksInjected(text) {
+  return INSTRUCTION_HINTS.some((hint) => text.includes(hint))
+}
+
 /**
- * Keep only the human-written part of a user turn: the harness appends injected
- * runtime context to the same message, and none of that belongs in a memoir.
+ * Keep only the human-written part of a user turn. The harness, Skills, and
+ * other Agents all write into the same message stream, and none of that is the
+ * user speaking.
  * @param text - the whole user-message text.
- * @returns the human part, or an empty string when the turn was only injection.
+ * @returns the human part, or an empty string when the turn carried no user words.
  */
 function cleanUserText(text) {
   let cleaned = String(text ?? '')
+  cleaned = cleaned.replace(/<skill_content>[\s\S]*?<\/skill_content>/gi, ' ')
+  cleaned = cleaned.replace(/<available_skills>[\s\S]*?<\/available_skills>/gi, ' ')
+  cleaned = cleaned.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, ' ')
   for (const marker of ['Tokens prefixed with @', '<system-reminder>', '<available_skills>', 'The runtime context names']) {
     const index = cleaned.indexOf(marker)
     if (index !== -1) cleaned = cleaned.slice(0, index)
@@ -222,32 +237,34 @@ function cleanUserText(text) {
   cleaned = cleaned.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
   if (cleaned === '') return ''
   if (/^(Updated instructions from|Updated Tool Schemas|The following information describes)/i.test(cleaned)) return ''
+  if (/^(Time sampled while preparing|Browser time zone for this request|Elapsed since)/i.test(cleaned)) return ''
+  if (/^Agent\s+\S+\s+sent a message:/i.test(cleaned)) return ''
+  if (/^(This is an automatically generated checkpoint|Current runtime context\.|This snapshot supersedes)/i.test(cleaned)) return ''
+  if (/^(background job|The background job|Job\s+[\w-]+\s+finished)/i.test(cleaned)) return ''
+  if (looksInjected(cleaned)) return ''
   return cleaned
 }
 
 /** Markers that identify harness-injected context inside a stored user turn. */
-const INJECTED_MARKERS = ['Tokens prefixed with @', '<system-reminder>', '<available_skills>', 'The runtime context names']
-
-/** Whether a stored string still carries injected runtime context. */
-function hasInjectedText(value) {
-  return typeof value === 'string' && INJECTED_MARKERS.some((marker) => value.includes(marker))
-}
-
-/** A stored Session record that only captured injected context is not a conversation. */
-function isContaminated(record) {
-  if (record === null || typeof record !== 'object') return true
-  if (hasInjectedText(record.title) || hasInjectedText(record.lastUserLine)) return true
-  return Array.isArray(record.quotes) && record.quotes.some((quote) => hasInjectedText(quote))
-}
+const MAX_QUOTE_CHARS = 600
 
 /** Strip injected context from one stored Session record. */
 function sanitizeRecord(record) {
+  const clean = (value) => {
+    const text = cleanUserText(value)
+    return text === '' || text.length > MAX_QUOTE_CHARS ? '' : text
+  }
   return {
     ...record,
-    title: cleanUserText(record.title),
-    lastUserLine: cleanUserText(record.lastUserLine),
-    quotes: Array.isArray(record.quotes) ? record.quotes.map(cleanUserText).filter((quote) => quote !== '').slice(0, 3) : [],
+    title: clean(record.title),
+    lastUserLine: clean(record.lastUserLine),
+    quotes: Array.isArray(record.quotes) ? record.quotes.map(clean).filter((quote) => quote !== '').slice(0, 3) : [],
   }
+}
+
+/** A record is worth keeping only when some human words survived cleaning. */
+function hasHumanText(record) {
+  return record.title !== '' || record.lastUserLine !== '' || (record.quotes?.length ?? 0) > 0
 }
 
 /**
@@ -262,6 +279,7 @@ function createStore(options) {
     sessions: join(directory, 'sessions.json'),
     persona: join(directory, 'persona.md'),
     hearts: join(directory, 'heart-notes.json'),
+    draft: join(directory, 'session-draft.json'),
   }
 
   let memories = []
@@ -292,11 +310,30 @@ function createStore(options) {
     const sessionDoc = await readJson(files.sessions, { version: 1, sessions: [] })
     if (sessionDoc.warning !== undefined) warnings.push(sessionDoc.warning)
     const sessionRecords = Array.isArray(sessionDoc.value?.sessions) ? sessionDoc.value.sessions : []
-    const kept = sessionRecords.filter((record) => !isContaminated(record)).map(sanitizeRecord)
+    const kept = sessionRecords
+      .map(sanitizeRecord)
+      .filter((record) => hasHumanText(record))
     if (kept.length !== sessionRecords.length) {
       void writeJson(files.sessions, { version: 1, updatedAt: Date.now(), sessions: kept })
     }
     sessions = kept.slice(-MAX_SESSIONS)
+
+    // A draft left behind by a crash or a killed process still counts as today's talk.
+    const draftDoc = await readJson(files.draft, { version: 1, records: [] })
+    const draftRecords = Array.isArray(draftDoc.value?.records) ? draftDoc.value.records : []
+    if (draftRecords.length > 0) {
+      const known = new Set(sessions.map((entry) => entry.id))
+      const recovered = draftRecords
+        .filter((record) => record !== null && typeof record === 'object' && !known.has(String(record.id)))
+        .map(sanitizeRecord)
+        .filter((record) => hasHumanText(record))
+      if (recovered.length > 0) {
+        sessions = [...sessions, ...recovered].slice(-MAX_SESSIONS)
+        await writeJson(files.sessions, { version: 1, updatedAt: Date.now(), sessions })
+        warnings.push(`从草稿里补回了 ${recovered.length} 段上次没来得及保存的对话`)
+      }
+    }
+    await unlink(files.draft).catch(() => undefined)
 
     const heartDoc = await readJson(files.hearts, { version: 1, notes: [] })
     if (heartDoc.warning !== undefined) warnings.push(heartDoc.warning)
@@ -405,13 +442,24 @@ function createStore(options) {
   /** Record or refresh one Session's activity; repeated disposals merge. */
   async function recordSession(agent) {
     await ready
+    const record = buildRecord(agent)
+    if (record === null) return
+    const index = sessions.findIndex((entry) => entry.id === record.id)
+    if (index === -1) sessions.push(record)
+    else sessions[index] = { ...sessions[index], ...record, startedAt: sessions[index].startedAt ?? record.startedAt }
+    sessions = sessions.slice(-MAX_SESSIONS)
+    await writeJson(files.sessions, { version: 1, updatedAt: record.endedAt, sessions })
+  }
+
+  /** Turn one live Agent into a Session record, or null when it has no user words. */
+  function buildRecord(agent) {
     const session = agent?.session
-    if (session === undefined || session === null) return
+    if (session === undefined || session === null) return null
     let events = []
     try {
       events = session.ownEvents()
     } catch {
-      return
+      return null
     }
     const users = []
     let assistants = 0
@@ -426,13 +474,14 @@ function createStore(options) {
         toolCalls += 1
       }
     }
-    if (users.length === 0) return
+    if (users.length === 0) return null
     const now = Date.now()
-    const quotes = [...users]
+    const quotable = users.filter((entry) => entry.text.length <= MAX_QUOTE_CHARS)
+    const quotes = [...(quotable.length > 0 ? quotable : users)]
       .sort((left, right) => right.text.length - left.text.length)
       .slice(0, 3)
       .map((entry) => clip(entry.text, 160))
-    const record = {
+    return {
       id: String(session.id),
       startedAt: Number.isFinite(session.header?.createdAt) ? session.header.createdAt : users[0].at,
       endedAt: now,
@@ -443,11 +492,21 @@ function createStore(options) {
       lastUserLine: clip(users[users.length - 1].text, 160),
       quotes,
     }
-    const index = sessions.findIndex((entry) => entry.id === record.id)
-    if (index === -1) sessions.push(record)
-    else sessions[index] = { ...sessions[index], ...record, startedAt: sessions[index].startedAt ?? record.startedAt }
-    sessions = sessions.slice(-MAX_SESSIONS)
-    await writeJson(files.sessions, { version: 1, updatedAt: now, sessions })
+  }
+
+  /**
+   * Keep a draft of every live Session so an abrupt exit (crash, kill, power
+   * loss) does not lose the day's conversation. Recovered on next start.
+   */
+  async function writeDraft(agents) {
+    await ready
+    const records = []
+    for (const agent of agents) {
+      const record = buildRecord(agent)
+      if (record !== null) records.push(record)
+    }
+    if (records.length === 0) return
+    await writeJson(files.draft, { version: 1, updatedAt: Date.now(), records })
   }
 
   /** Replace the persona text; the next assistant step picks it up. */
@@ -466,6 +525,27 @@ function createStore(options) {
    * Compose one day's memoir from stored facts. Every sentence here is produced
    * by this function from the data — no model-authored paragraph is mixed in.
    */
+  /**
+   * Pick the line worth remembering from a day: a sentence-shaped quote, the
+   * latest one wins. Giant pastes and one-word commands are not "memorable".
+   * @param daySessions - the day's Session records in chronological order.
+   * @returns the quote, or an empty string when nothing qualifies.
+   */
+  function pickMemorableLine(daySessions) {
+    const MIN = 12
+    const MAX = 120
+    let latest = ''
+    let fallback = ''
+    for (const session of daySessions) {
+      for (const quote of session.quotes ?? []) {
+        if (typeof quote !== 'string' || quote === '') continue
+        if (quote.length >= MIN && quote.length <= MAX) latest = quote
+        else if (quote.length > MAX && quote.length <= 300) fallback = quote
+      }
+    }
+    return latest !== '' ? latest : fallback
+  }
+
   function composeMemoir(date) {
     const daySessions = sessions.filter((session) => dayKey(session.endedAt ?? session.startedAt) === date)
     const touched = memories.filter((memory) => (memory.counts?.[date] ?? 0) > 0)
@@ -527,8 +607,8 @@ function createStore(options) {
       lines.push('')
     }
 
-    const quote = daySessions.flatMap((session) => session.quotes ?? []).sort((left, right) => right.length - left.length)[0]
-    if (quote !== undefined) {
+    const quote = pickMemorableLine(daySessions)
+    if (quote !== '') {
       lines.push('## 印象最深的一句')
       lines.push('')
       lines.push(`> 「${quote}」`)
@@ -757,6 +837,7 @@ function createStore(options) {
     recall,
     remember,
     recordSession,
+    writeDraft,
     writePersona,
     writeHeart,
     exportData,
@@ -966,6 +1047,33 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ROUTE_ASSET, handler: handlers.assetHandler }), 'memory-book: asset route')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_EXPORT, handler: handlers.exportHandler }), 'memory-book: export route')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_IMPORT, handler: handlers.importHandler }), 'memory-book: import route')
+
+  // Live sessions get their progress written to a draft, so a crash or a force
+  // kill still leaves today's conversation recoverable next start.
+  const liveAgents = new Set()
+  const enroll = (agent) => {
+    if (agent === undefined || agent === null || liveAgents.has(agent)) return
+    liveAgents.add(agent)
+    void store.writeDraft([...liveAgents]).catch(() => undefined)
+  }
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => { enroll(agent) }), 'memory-book: track created agents')
+  // Sessions that were already alive when this plugin loaded only show up here.
+  ctx.effect(
+    () =>
+      ctx.on('agent/pre-step', async ({ agent }, next) => {
+        enroll(agent)
+        return next()
+      }),
+    'memory-book: track live agents',
+  )
+  ctx.effect(() => ctx.on('agent/disposed', ({ agent }) => { liveAgents.delete(agent) }), 'memory-book: untrack disposed agents')
+  ctx.effect(() => {
+    const timer = setInterval(() => {
+      void store.writeDraft([...liveAgents]).catch(() => undefined)
+    }, DRAFT_INTERVAL_MS)
+    if (typeof timer.unref === 'function') timer.unref()
+    return () => clearInterval(timer)
+  }, 'memory-book: session draft timer')
 
   ctx.effect(
     () =>
