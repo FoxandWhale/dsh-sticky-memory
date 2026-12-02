@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Client half of the memory-book bundle: the sidebar entry and the memory page.
  *
  * Everything durable lives in the Host document, read through `/memory-book/state`
