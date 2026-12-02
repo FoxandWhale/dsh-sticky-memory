@@ -241,6 +241,9 @@ function cleanUserText(text) {
   if (/^Agent\s+\S+\s+sent a message:/i.test(cleaned)) return ''
   if (/^(This is an automatically generated checkpoint|Current runtime context\.|This snapshot supersedes)/i.test(cleaned)) return ''
   if (/^(background job|The background job|Job\s+[\w-]+\s+finished)/i.test(cleaned)) return ''
+  if (/^You are repeating the exact same tool call/i.test(cleaned)) return ''
+  if (/^(Background subagent|Subagent|The subagent)\b/i.test(cleaned)) return ''
+  if (/\bIts closing message:/i.test(cleaned)) return ''
   if (looksInjected(cleaned)) return ''
   return cleaned
 }
@@ -254,11 +257,13 @@ function sanitizeRecord(record) {
     const text = cleanUserText(value)
     return text === '' || text.length > MAX_QUOTE_CHARS ? '' : text
   }
+  const quotes = Array.isArray(record.quotes) ? record.quotes.map(clean).filter((quote) => quote !== '').slice(0, 3) : []
   return {
     ...record,
-    title: clean(record.title),
+    // The first user line is sometimes injected text; fall back to a real quote.
+    title: clean(record.title) || quotes[0] || '',
     lastUserLine: clean(record.lastUserLine),
-    quotes: Array.isArray(record.quotes) ? record.quotes.map(clean).filter((quote) => quote !== '').slice(0, 3) : [],
+    quotes,
   }
 }
 
@@ -531,6 +536,9 @@ function createStore(options) {
    * @param daySessions - the day's Session records in chronological order.
    * @returns the quote, or an empty string when nothing qualifies.
    */
+  /** A quote that is mostly attached file paths is a paste, not a sentence. */
+  const looksLikeAttachments = (text) => /@[A-Za-z]:[\\/]/.test(text)
+
   function pickMemorableLine(daySessions) {
     const MIN = 12
     const MAX = 120
@@ -539,6 +547,7 @@ function createStore(options) {
     for (const session of daySessions) {
       for (const quote of session.quotes ?? []) {
         if (typeof quote !== 'string' || quote === '') continue
+        if (looksLikeAttachments(quote)) continue
         if (quote.length >= MIN && quote.length <= MAX) latest = quote
         else if (quote.length > MAX && quote.length <= 300) fallback = quote
       }
