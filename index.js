@@ -258,12 +258,25 @@ function sanitizeRecord(record) {
     return text === '' || text.length > MAX_QUOTE_CHARS ? '' : text
   }
   const quotes = Array.isArray(record.quotes) ? record.quotes.map(clean).filter((quote) => quote !== '').slice(0, 3) : []
+  const days = {}
+  if (record.days !== null && typeof record.days === 'object') {
+    for (const [key, value] of Object.entries(record.days)) {
+      if (value === null || typeof value !== 'object') continue
+      const dayQuotes = Array.isArray(value.quotes) ? value.quotes.map(clean).filter((quote) => quote !== '').slice(0, 3) : []
+      days[key] = {
+        ...value,
+        firstUserLine: clean(value.firstUserLine) || dayQuotes[0] || '',
+        quotes: dayQuotes,
+      }
+    }
+  }
   return {
     ...record,
     // The first user line is sometimes injected text; fall back to a real quote.
     title: clean(record.title) || quotes[0] || '',
     lastUserLine: clean(record.lastUserLine),
     quotes,
+    days,
   }
 }
 
@@ -327,15 +340,33 @@ function createStore(options) {
     const draftDoc = await readJson(files.draft, { version: 1, records: [] })
     const draftRecords = Array.isArray(draftDoc.value?.records) ? draftDoc.value.records : []
     if (draftRecords.length > 0) {
-      const known = new Set(sessions.map((entry) => entry.id))
-      const recovered = draftRecords
-        .filter((record) => record !== null && typeof record === 'object' && !known.has(String(record.id)))
-        .map(sanitizeRecord)
-        .filter((record) => hasHumanText(record))
-      if (recovered.length > 0) {
-        sessions = [...sessions, ...recovered].slice(-MAX_SESSIONS)
+      // The draft is written from live sessions, so it is usually richer than the
+      // stored record (more messages, and per-day detail). Merge by id: replace
+      // when the draft knows more than what is on disk.
+      const byId = new Map(sessions.map((entry) => [String(entry.id), entry]))
+      let replaced = 0
+      let added = 0
+      for (const record of draftRecords) {
+        if (record === null || typeof record !== 'object') continue
+        const cleaned = sanitizeRecord(record)
+        if (!hasHumanText(cleaned)) continue
+        const key = String(cleaned.id)
+        const previous = byId.get(key)
+        if (previous === undefined) {
+          byId.set(key, cleaned)
+          added += 1
+        } else if ((cleaned.userMessages ?? 0) > (previous.userMessages ?? 0)) {
+          byId.set(key, cleaned)
+          replaced += 1
+        }
+      }
+      if (added + replaced > 0) {
+        sessions = [...byId.values()].sort((left, right) => (left.endedAt ?? 0) - (right.endedAt ?? 0)).slice(-MAX_SESSIONS)
         await writeJson(files.sessions, { version: 1, updatedAt: Date.now(), sessions })
-        warnings.push(`从草稿里补回了 ${recovered.length} 段上次没来得及保存的对话`)
+        const parts = []
+        if (added > 0) parts.push(`补回 ${added} 段`)
+        if (replaced > 0) parts.push(`更新 ${replaced} 段`)
+        warnings.push(`从草稿里${parts.join('、')}上次没来得及保存的对话`)
       }
     }
     await unlink(files.draft).catch(() => undefined)
@@ -469,18 +500,44 @@ function createStore(options) {
     const users = []
     let assistants = 0
     let toolCalls = 0
+    const assistantTimes = []
     for (const event of events) {
       if (event.type === 'user/message') {
         const text = cleanUserText(messageText(event))
         if (text !== '') users.push({ at: event.time, text })
       } else if (event.type === 'assistant/message') {
         assistants += 1
+        assistantTimes.push(event.time)
       } else if (event.type === 'tool/call') {
         toolCalls += 1
       }
     }
     if (users.length === 0) return null
     const now = Date.now()
+    // A session can live across several days; the memoir of each day needs the
+    // words that were actually said on that day, not the session's opening line.
+    const byDay = new Map()
+    for (const entry of users) {
+      const key = dayKey(entry.at)
+      if (!byDay.has(key)) byDay.set(key, [])
+      byDay.get(key).push(entry)
+    }
+    const days = {}
+    for (const [key, entries] of byDay) {
+      const texts = entries.map((entry) => entry.text)
+      const quotable = texts.filter((text) => text.length <= MAX_QUOTE_CHARS)
+      days[key] = {
+        firstUserLine: clip(texts[0].split('\n')[0], 80),
+        firstAt: entries[0].at,
+        lastAt: entries[entries.length - 1].at,
+        userMessages: entries.length,
+        assistantMessages: assistantTimes.filter((at) => dayKey(at) === key).length,
+        quotes: [...(quotable.length > 0 ? quotable : texts)]
+          .sort((left, right) => right.length - left.length)
+          .slice(0, 3)
+          .map((text) => clip(text, 160)),
+      }
+    }
     const quotable = users.filter((entry) => entry.text.length <= MAX_QUOTE_CHARS)
     const quotes = [...(quotable.length > 0 ? quotable : users)]
       .sort((left, right) => right.text.length - left.text.length)
@@ -493,6 +550,7 @@ function createStore(options) {
       userMessages: users.length,
       assistantMessages: assistants,
       toolCalls,
+      days,
       title: clip(users[0].text.split('\n')[0], 80),
       lastUserLine: clip(users[users.length - 1].text, 160),
       quotes,
@@ -531,21 +589,23 @@ function createStore(options) {
    * by this function from the data — no model-authored paragraph is mixed in.
    */
   /**
-   * Pick the line worth remembering from a day: a sentence-shaped quote, the
-   * latest one wins. Giant pastes and one-word commands are not "memorable".
+   * Pick the line worth remembering from a day: a sentence-shaped quote that was
+   * actually said on that day, the latest one wins. Giant pastes, attachment
+   * paths and one-word commands are not "memorable".
    * @param daySessions - the day's Session records in chronological order.
+   * @param date - the day being written.
    * @returns the quote, or an empty string when nothing qualifies.
    */
-  /** A quote that is mostly attached file paths is a paste, not a sentence. */
   const looksLikeAttachments = (text) => /@[A-Za-z]:[\\/]/.test(text)
 
-  function pickMemorableLine(daySessions) {
+  function pickMemorableLine(daySessions, date) {
     const MIN = 12
     const MAX = 120
     let latest = ''
     let fallback = ''
     for (const session of daySessions) {
-      for (const quote of session.quotes ?? []) {
+      const quotes = session.days?.[date]?.quotes ?? session.quotes ?? []
+      for (const quote of quotes) {
         if (typeof quote !== 'string' || quote === '') continue
         if (looksLikeAttachments(quote)) continue
         if (quote.length >= MIN && quote.length <= MAX) latest = quote
@@ -556,14 +616,26 @@ function createStore(options) {
   }
 
   function composeMemoir(date) {
-    const daySessions = sessions.filter((session) => dayKey(session.endedAt ?? session.startedAt) === date)
+    // A session counts for a day when it has that day's words, even if it started
+    // days earlier or ends days later.
+    const daySessions = sessions.filter((session) => {
+      const perDay = session.days?.[date]
+      if (perDay !== undefined) return true
+      return dayKey(session.endedAt ?? session.startedAt) === date
+    })
     const touched = memories.filter((memory) => (memory.counts?.[date] ?? 0) > 0)
     const fresh = touched.filter((memory) => dayKey(memory.firstSeen) === date)
     const repeated = touched.filter((memory) => (memory.counts?.[date] ?? 0) >= 2 && dayKey(memory.firstSeen) !== date)
     const promoted = memories.filter((memory) => memory.promotedAt !== undefined && dayKey(memory.promotedAt) === date)
     const demoted = memories.filter((memory) => memory.demotedAt !== undefined && dayKey(memory.demotedAt) === date)
-    const userMessages = daySessions.reduce((sum, session) => sum + (session.userMessages ?? 0), 0)
-    const lastAt = daySessions.length > 0 ? daySessions[daySessions.length - 1].endedAt : Date.now()
+    const userMessages = daySessions.reduce(
+      (sum, session) => sum + (session.days?.[date]?.userMessages ?? session.userMessages ?? 0),
+      0,
+    )
+    const lastAt =
+      daySessions.length > 0
+        ? Math.max(...daySessions.map((session) => session.days?.[date]?.lastAt ?? session.endedAt ?? 0))
+        : Date.now()
     const hour = new Date(lastAt).getHours()
     const when = hour < 5 ? '夜深了' : hour < 9 ? '一早' : hour < 11 ? '上午' : hour < 13 ? '中午' : hour < 18 ? '下午' : '晚上'
     const lines = []
@@ -586,7 +658,16 @@ function createStore(options) {
       lines.push(`${when}，今天有 ${daySessions.length} 段对话，你说了 ${userMessages} 句话。`)
       lines.push('')
       for (const session of daySessions.slice(-4)) {
-        lines.push(`- ${clockLabel(session.endedAt)} · ${session.title || '一段没有标题的对话'}（你 ${session.userMessages} 句 / 我 ${session.assistantMessages} 句）`)
+        const perDay = session.days?.[date]
+        const at = perDay?.firstAt ?? session.endedAt
+        // Records written before per-day tracking only know the session's opening
+        // line and its last line; the last line is what was said closest to that
+        // day, so it beats quoting an opening line from another day.
+        const label =
+          perDay?.firstUserLine || session.lastUserLine || session.title || '一段没有标题的对话'
+        const words = perDay?.userMessages ?? session.userMessages
+        const replies = perDay?.assistantMessages ?? session.assistantMessages
+        lines.push(`- ${clockLabel(at)} · ${clip(label, 60)}（你 ${words} 句 / 我 ${replies} 句）`)
       }
       lines.push('')
     }
@@ -616,7 +697,7 @@ function createStore(options) {
       lines.push('')
     }
 
-    const quote = pickMemorableLine(daySessions)
+    const quote = pickMemorableLine(daySessions, date)
     if (quote !== '') {
       lines.push('## 印象最深的一句')
       lines.push('')
