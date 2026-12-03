@@ -661,13 +661,15 @@ function createStore(options) {
         const perDay = session.days?.[date]
         const at = perDay?.firstAt ?? session.endedAt
         // Records written before per-day tracking only know the session's opening
-        // line and its last line; the last line is what was said closest to that
-        // day, so it beats quoting an opening line from another day.
+        // line. Say so instead of passing an older opening line off as today's.
+        const startedOn = dayKey(session.startedAt ?? 0)
+        const title = session.title || '一段没有标题的对话'
         const label =
-          perDay?.firstUserLine || session.lastUserLine || session.title || '一段没有标题的对话'
+          perDay?.firstUserLine ||
+          (startedOn !== '' && startedOn !== date ? `${title}（会话始于 ${startedOn.slice(5)}）` : title)
         const words = perDay?.userMessages ?? session.userMessages
         const replies = perDay?.assistantMessages ?? session.assistantMessages
-        lines.push(`- ${clockLabel(at)} · ${clip(label, 60)}（你 ${words} 句 / 我 ${replies} 句）`)
+        lines.push(`- ${clockLabel(at)} · ${clip(label, 64)}（你 ${words} 句 / 我 ${replies} 句）`)
       }
       lines.push('')
     }
@@ -721,18 +723,30 @@ function createStore(options) {
     return { text: lines.join('\n').trim(), updatedAt: Date.now() }
   }
 
-  /** Write today's heart note: my own words, at most one per day. */
-  async function writeHeart(text, feeling = '') {
+  /**
+   * Write a heart note: my own words, at most one per day.
+   * @param text - the note.
+   * @param feeling - optional one-word mood.
+   * @param date - optional YYYY-MM-DD; defaults to today. Past days can be
+   *   filled in when a note was missed, but never rewritten into the future.
+   */
+  async function writeHeart(text, feeling = '', date = '') {
     const phrase = String(text ?? '').trim()
     if (phrase === '') throw new Error('爱心便签不能是空的')
-    const date = dayKey(Date.now())
+    const today = dayKey(Date.now())
+    let target = today
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+      const asked = date.trim()
+      if (asked > today) throw new Error(`不能给未来的日子写便签：${asked}`)
+      target = asked
+    }
     const note = {
-      date,
+      date: target,
       text: clip(phrase, 400),
       feeling: clip(String(feeling ?? '').trim(), 60),
       createdAt: Date.now(),
     }
-    hearts = hearts.filter((item) => item.date !== date)
+    hearts = hearts.filter((item) => item.date !== target)
     hearts.push(note)
     hearts.sort((left, right) => left.date.localeCompare(right.date))
     hearts = hearts.slice(-MAX_HEARTS)
@@ -1352,6 +1366,11 @@ export function apply(ctx, config) {
         parameters: {
           text: { type: 'string', required: true, description: '便签正文，第一人称，两三句话，不要空泛的客套。' },
           feeling: { type: 'string', required: false, description: '一个词或短语概括今天的心情，可以省略。' },
+          date: {
+            type: 'string',
+            required: false,
+            description: '补写某一天时用 YYYY-MM-DD；省略就是今天。不能写未来。',
+          },
         },
         output: {
           schema: {
@@ -1368,8 +1387,9 @@ export function apply(ctx, config) {
         },
         async execute(args) {
           await store.ready
-          const note = await store.writeHeart(args.text, args.feeling)
-          return { date: note.date, text: note.text, summary: `已把今天的爱心便签贴上去（${note.date}）。` }
+          const note = await store.writeHeart(args.text, args.feeling, args.date)
+          const when = note.date === dayKey(Date.now()) ? '今天的' : `${note.date} 那天的`
+          return { date: note.date, text: note.text, summary: `已把${when}爱心便签贴上去。` }
         },
       }),
     'memory-book: memory_heart',
