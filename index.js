@@ -879,11 +879,36 @@ function shortenHome(path) {
   return path
 }
 
-/** Build the two loopback routes over one store. */
+/**
+ * Build the loopback routes over one store.
+ * @param store - the data store.
+ * @param assetDirectory - directory the asset route may read from.
+ */
 function createHandlers(store, assetDirectory) {
+  /**
+   * Reject browser requests that come from another origin. Web pages always send
+   * `Origin`; a same-origin page sends the server's own origin. Requests without
+   * `Origin` are local tooling (curl, scripts, the backup flow) and stay allowed,
+   * because the loopback check already ran. This deliberately does not depend on
+   * the host's peer-auth API: the fence must hold on every DSH version we run on.
+   * @returns an HTTP status to reject with, or undefined to continue.
+   */
+  const admissionStatus = (req) => {
+    const origin = req.headers?.origin
+    if (typeof origin !== 'string' || origin === '') return undefined
+    const host = req.headers?.host
+    if (typeof host !== 'string' || host === '') return 403
+    return origin === `http://${host}` || origin === `https://${host}` ? undefined : 403
+  }
+
   const stateHandler = async (req, res) => {
     if (!isLoopback(req.socket.remoteAddress)) {
       sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    const rejected = admissionStatus(req)
+    if (rejected !== undefined) {
+      sendJson(res, rejected, { ok: false, error: 'not admitted' })
       return
     }
     if (req.method !== 'GET') {
@@ -901,6 +926,11 @@ function createHandlers(store, assetDirectory) {
   const personaHandler = async (req, res) => {
     if (!isLoopback(req.socket.remoteAddress)) {
       sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    const rejected = admissionStatus(req)
+    if (rejected !== undefined) {
+      sendJson(res, rejected, { ok: false, error: 'not admitted' })
       return
     }
     try {
@@ -940,6 +970,11 @@ function createHandlers(store, assetDirectory) {
   const assetHandler = async (req, res) => {
     if (!isLoopback(req.socket.remoteAddress)) {
       sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    const assetRejected = admissionStatus(req)
+    if (assetRejected !== undefined) {
+      sendJson(res, assetRejected, { ok: false, error: 'not admitted' })
       return
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -982,6 +1017,11 @@ function createHandlers(store, assetDirectory) {
       sendJson(res, 403, { ok: false, error: 'loopback only' })
       return
     }
+    const exportRejected = admissionStatus(req)
+    if (exportRejected !== undefined) {
+      sendJson(res, exportRejected, { ok: false, error: 'not admitted' })
+      return
+    }
     if (req.method !== 'GET') {
       sendJson(res, 405, { ok: false, error: 'method not allowed' })
       return
@@ -996,6 +1036,11 @@ function createHandlers(store, assetDirectory) {
   const importHandler = async (req, res) => {
     if (!isLoopback(req.socket.remoteAddress)) {
       sendJson(res, 403, { ok: false, error: 'loopback only' })
+      return
+    }
+    const importRejected = admissionStatus(req)
+    if (importRejected !== undefined) {
+      sendJson(res, importRejected, { ok: false, error: 'not admitted' })
       return
     }
     if (req.method !== 'PUT' && req.method !== 'POST') {
